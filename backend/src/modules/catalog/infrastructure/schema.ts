@@ -61,8 +61,21 @@ async function prepareCopies(): Promise<void> {
   });
 }
 
+/**
+ * UC24: habilita a extensão pgvector no banco de dados utilizado,
+ * tanto no ambiente principal quanto no de testes. A operação pode ser
+ * executada mais de uma vez sem causar problemas. A tabela de vetores
+ * é criada separadamente pelo ensureBookVectors, em bookVectors.ts,
+ * pois sua estrutura depende das dimensões definidas pelo embedder,
+ * que também pode não estar configurado.
+ */
+async function createVectorExtension(): Promise<void> {
+  await sql`CREATE EXTENSION IF NOT EXISTS vector`;
+}
+
 /** Prepara as tabelas do Acervo: livros, a migração de UC01 e os exemplares de UC13, nesta ordem. */
 export async function prepareCatalog(): Promise<void> {
+  await createVectorExtension();
   await createBooksTable();
   await dropBookCopyRequirement();
   await prepareCopies();

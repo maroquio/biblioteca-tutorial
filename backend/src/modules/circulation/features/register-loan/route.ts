@@ -4,6 +4,7 @@ import { parsePositiveId, readJsonBody } from "../../../../shared/http";
 import { circulationDependencies } from "../../infrastructure/dependencies";
 import { loanJson } from "../../infrastructure/json";
 import { RegisterLoan } from "./RegisterLoan";
+import { scheduleLoanReceipt } from "../../infrastructure/loanReceiptJob";
 
 /**
  * UC19: registra um empréstimo.
@@ -18,6 +19,7 @@ export function registerRoutes(api: Hono): void {
     const readerId = parsePositiveId(body["leitorId"], "Leitor");
     const copyId = parsePositiveId(body["exemplarId"], "Exemplar");
     const loan = await inTransaction(tx => new RegisterLoan(...circulationDependencies(tx)).execute(readerId, copyId));
+    await scheduleLoanReceipt(loan.id); // depois do COMMIT
     return c.json(loanJson(loan), 201);
   });
 }

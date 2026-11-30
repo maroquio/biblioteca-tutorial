@@ -5,22 +5,26 @@ import { reconcileBookIndex } from "../modules/catalog";
 import { catalogIntegration } from "./catalogIntegration";
 
 /**
- * Os dados derivados do Redis podem ter ficado para trás: o servidor esteve
- * parado enquanto o banco mudou, ou o seed escreveu direto nas tabelas.
- * Recalcula tudo a partir do Postgres, a fonte da verdade.
+ * As informações armazenadas podem não estar atualizadas, principalmente se
+ * ocorreram alterações no banco de dados durante uma indisponibilidade do servidor
+ * ou se os dados foram inseridos diretamente por meio do seed.
+ * Para garantir a consistência, os dados derivados são reconstruídos utilizando
+ * as tabelas originais, incluindo o cache de autores (Redis) e os embeddings
+ * dos livros armazenados no pgvector, no próprio PostgreSQL.
  */
 export async function refreshDerivedData(): Promise<void> {
   await invalidateAuthorSearch();
-  const { indexed, removed } = await reconcileBookIndex(catalogIntegration);
-  console.log(`Índice semântico: ${indexed} livro(s) indexado(s), ${removed} removido(s)`);
+  const { indexed } = await reconcileBookIndex(catalogIntegration);
+  console.log(`Índice semântico: ${indexed} livro(s) indexado(s)`);
 }
 
 /**
- * Enquanto o Redis esteve fora, as escritas no Postgres continuaram, mas não
- * conseguiram invalidar o cache nem indexar livros. Por isso cada conexão (a
- * primeira e cada reconexão automática) recalcula os dados derivados.
+ * A limpeza do cache de autores é realizada automaticamente sempre que uma
+ * conexão é estabelecida, seja na inicialização do sistema ou durante uma
+ * reconexão. Como os vetores dos livros são mantidos diretamente no PostgreSQL,
+ * não é necessário realizar uma nova indexação após reconectar.
  */
-export function refreshDerivedDataOnConnect(client: RedisClient | null = redis, refresh = refreshDerivedData): void {
+export function refreshDerivedDataOnConnect(client: RedisClient | null = redis, refresh: () => Promise<void> = invalidateAuthorSearch): void {
   if (!client) return;
   client.onconnect = () => { void refresh(); };
 }

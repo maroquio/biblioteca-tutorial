@@ -39,7 +39,7 @@ export function createGeminiEmbedder(
     });
     if (!response.ok) throw new Error(`Gemini respondeu ${response.status}`);
     const { embeddings } = await response.json() as { embeddings: { values: number[] }[] };
-    // o Redis recusaria em silêncio um vetor do tamanho errado: melhor falhar alto aqui
+    // melhor detectar cedo um vetor incompatível com a dimensão configurada do modelo
     const wrong = embeddings.find((embedding) => embedding.values.length !== dimensions);
     if (wrong) throw new Error(`Gemini devolveu ${wrong.values.length} dimensões; o índice espera ${dimensions}`);
     return embeddings.map((embedding) => Float32Array.from(embedding.values));

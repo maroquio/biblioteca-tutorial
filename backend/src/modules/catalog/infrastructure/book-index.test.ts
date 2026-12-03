@@ -1,13 +1,16 @@
 import { expect, test } from "bun:test";
 import { api, testAuthor, testIsbn } from "#tests/api";
 import { createHashEmbedder } from "../../../infrastructure/hashEmbedder";
-import { createRedis, ready, redis } from "../../../infrastructure/redis";
+import { sql } from "../../../infrastructure/postgres";
 import { catalogIntegration } from "../../../integration/catalogIntegration";
-import { bookIndexKey, syncBookIndex } from "./bookIndex";
+import { syncBookIndex } from "./bookIndex";
 
-// a suíte roda com EMBEDDING_PROVIDER=hash: cada escrita de livro indexa de verdade, sem rede
-async function indexedText(id: number): Promise<string | null> {
-  return (await ready(redis!)).hget(bookIndexKey(id), "texto");
+async function indexedBook(id: number): Promise<{ text: string; dimensions: number } | null> {
+  const [row] = await sql`
+    SELECT texto AS text, vector_dims(embedding) AS dimensions
+    FROM livros_vetores WHERE livro_id = ${id}
+  ` as { text: string; dimensions: number }[];
+  return row ?? null;
 }
 
 async function createBook(title: string, authorId: number): Promise<{ id: number; isbn: string }> {
@@ -16,11 +19,11 @@ async function createBook(title: string, authorId: number): Promise<{ id: number
   return response.json();
 }
 
-test("UC24: livro cadastrado é indexado com título e autor", async () => {
+test("UC24: livro cadastrado é indexado com título, autor e vetor pgvector", async () => {
   const author = await testAuthor();
   const title = `Livro ${crypto.randomUUID().slice(0, 8)}`;
   const book = await createBook(title, author.id);
-  expect(await indexedText(book.id)).toBe(`${title} — ${author.nome}`);
+  expect(await indexedBook(book.id)).toEqual({ text: `${title} — ${author.nome}`, dimensions: 1024 });
 });
 
 test("UC24: editar o título reindexa", async () => {
@@ -28,15 +31,15 @@ test("UC24: editar o título reindexa", async () => {
   const book = await createBook(`Livro ${crypto.randomUUID().slice(0, 8)}`, author.id);
   const title = `Novo título ${crypto.randomUUID().slice(0, 8)}`;
   expect((await api("PUT", `/livros/${book.id}`, { isbn: book.isbn, titulo: title, autorId: author.id })).status).toBe(200);
-  expect(await indexedText(book.id)).toBe(`${title} — ${author.nome}`);
+  expect((await indexedBook(book.id))?.text).toBe(`${title} — ${author.nome}`);
 });
 
-test("UC24: excluir o livro remove do índice", async () => {
+test("UC24: excluir o livro remove seu vetor", async () => {
   const author = await testAuthor();
   const book = await createBook(`Livro ${crypto.randomUUID().slice(0, 8)}`, author.id);
-  expect(await redis!.exists(bookIndexKey(book.id))).toBe(true);
+  expect(await indexedBook(book.id)).not.toBeNull();
   expect((await api("DELETE", `/livros/${book.id}`)).status).toBe(204);
-  expect(await redis!.exists(bookIndexKey(book.id))).toBe(false);
+  expect(await indexedBook(book.id)).toBeNull();
 });
 
 test("UC24: renomear o autor reindexa os livros dele", async () => {
@@ -44,23 +47,27 @@ test("UC24: renomear o autor reindexa os livros dele", async () => {
   const book = await createBook(`Livro ${crypto.randomUUID().slice(0, 8)}`, author.id);
   const name = `Autora ${crypto.randomUUID().slice(0, 8)}`;
   expect((await api("PUT", `/autores/${author.id}`, { nome: name, tipo: "literatura" })).status).toBe(200);
-  expect(await indexedText(book.id)).toEndWith(`— ${name}`);
+  expect((await indexedBook(book.id))?.text).toEndWith(`— ${name}`);
 });
 
-test("UC24: sem Redis a escrita do livro não falha", async () => {
+test("UC24: falha no embedder não impede o cadastro e permite reindexar depois", async () => {
   const author = await testAuthor();
   const book = await createBook(`Livro ${crypto.randomUUID().slice(0, 8)}`, author.id);
-  const dead = createRedis("redis://127.0.0.1:1", { autoReconnect: false });
-  expect(await syncBookIndex([book.id], catalogIntegration, createHashEmbedder(), dead)).toEqual({ indexed: 0, removed: 0 });
+  await sql`DELETE FROM livros_vetores WHERE livro_id = ${book.id}`;
+  const embedder = createHashEmbedder();
+  const unavailable = { ...embedder, async embed(): Promise<Float32Array[]> { throw new Error("embedder offline"); } };
+  await expect(syncBookIndex([book.id], catalogIntegration, unavailable)).resolves.toEqual({ indexed: 0, removed: 0 });
+  expect(await indexedBook(book.id)).toBeNull();
+  expect(await syncBookIndex([book.id], catalogIntegration, embedder)).toEqual({ indexed: 1, removed: 0 });
+  expect(await indexedBook(book.id)).not.toBeNull();
 });
 
-test("UC24: vetor com tamanho errado é refeito mesmo com o texto igual", async () => {
+test("UC24: vetor com dimensão inesperada é refeito", async () => {
   const author = await testAuthor();
   const title = `Livro ${crypto.randomUUID().slice(0, 8)}`;
   const book = await createBook(title, author.id);
-  // um vetor que o índice recusou (outra dimensão) e ficou para trás com o texto certo
-  await redis!.send("HSET", [bookIndexKey(book.id), "embedding", "curto"]);
+  await sql`UPDATE livros_vetores SET embedding = ${"[1,2,3]"}::vector WHERE livro_id = ${book.id}`;
   const embedder = createHashEmbedder();
   expect(await syncBookIndex([book.id], catalogIntegration, embedder)).toEqual({ indexed: 1, removed: 0 });
-  expect(await redis!.send("HSTRLEN", [bookIndexKey(book.id), "embedding"])).toBe(embedder.dimensions * 4);
+  expect((await indexedBook(book.id))?.dimensions).toBe(embedder.dimensions);
 });

@@ -101,6 +101,11 @@ Todas as rotas ficam sob `/api`; `GET /api` identifica a API.
 | Empréstimos | `GET /emprestimos?leitorId=&exemplarId=&situacao=`, `GET /emprestimos/:id` | `POST /emprestimos`, `POST /emprestimos/:id/devolucao` | — | — |
 | Seed | `GET /seed` | `POST /seed` | — | — |
 
+`GET /api/busca-semantica/livros?q=` encontra livros por similaridade semântica,
+com embeddings do Gemini armazenados e consultados no pgvector. Configure
+`GEMINI_API_KEY` no `infra/.env`; sem a chave, a rota responde HTTP 503. O Redis
+continua sendo usado somente para o cache de buscas de autores.
+
 A busca legada `GET /api/livros/:q` continua disponível. O cadastro de livro
 recebe `isbn`, `titulo` e `autorId`; o de exemplar recebe `livroId`, `localizacao`
 e `estadoConservacao`. Os autores da carga inicial são 1 — Eric Evans,

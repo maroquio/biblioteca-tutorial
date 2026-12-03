@@ -18,6 +18,18 @@ async function createBooksTable(): Promise<void> {
   `;
 }
 
+async function prepareBookVectors(): Promise<void> {
+  await sql`CREATE EXTENSION IF NOT EXISTS vector`;
+  await sql`
+    CREATE TABLE IF NOT EXISTS livros_vetores (
+      livro_id INTEGER PRIMARY KEY REFERENCES livros(id) ON DELETE CASCADE,
+      texto TEXT NOT NULL,
+      modelo TEXT NOT NULL,
+      embedding vector NOT NULL
+    )
+  `;
+}
+
 /** UC01: o registro bibliográfico deixa de exigir um número de cópia física. */
 async function dropBookCopyRequirement(): Promise<void> {
   await inTransaction(async (tx) => {
@@ -64,6 +76,7 @@ async function prepareCopies(): Promise<void> {
 /** Prepara as tabelas do Acervo: livros, a migração de UC01 e os exemplares de UC13, nesta ordem. */
 export async function prepareCatalog(): Promise<void> {
   await createBooksTable();
+  await prepareBookVectors();
   await dropBookCopyRequirement();
   await prepareCopies();
 }

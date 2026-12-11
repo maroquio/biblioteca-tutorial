@@ -2,6 +2,7 @@ import { ready, redis, redisKey } from "../../../infrastructure/redis";
 import type { Reader } from "../domain/Reader";
 import type { RedisClient } from "bun";
 
+export type CacheStatus = "HIT" | "MISS" | "BYPASS";
 
 const TTL_SECONDS = 60;
 
